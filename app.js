@@ -55,7 +55,7 @@
     options: "Options"
   };
   const localPreviewParams = new URLSearchParams(location.search);
-  const initialRoute = ["overview", "portfolio", "option-desk", "journal", "watchlist", "smart-money", "research", "earnings", "macro", "briefs", "smart-money-briefs"].includes(localPreviewParams.get("route"))
+  const initialRoute = ["overview", "portfolio", "journal", "watchlist", "smart-money", "research", "earnings", "macro", "briefs", "smart-money-briefs"].includes(localPreviewParams.get("route"))
     ? localPreviewParams.get("route") : "overview";
   const localPreviewEnabled = (["127.0.0.1", "localhost"].includes(location.hostname) || location.protocol === "file:")
     && localPreviewParams.get("preview") === "1";
@@ -1804,8 +1804,7 @@
     else if (["briefs", "smart-money-briefs"].includes(route)) {
       await loadBriefPage();
       state.notificationFeedLoaded = true;
-    } else if (route === "option-desk") await loadOptionDesk();
-    else render();
+    } else render();
   }
 
   async function refreshDashboard() {
@@ -1963,7 +1962,6 @@
       return;
     }
     if (state.route === "portfolio") renderPortfolio();
-    else if (state.route === "option-desk") renderOptionDesk();
     else if (state.route === "journal") renderJournalPaged();
     else if (state.route === "watchlist") renderWatchlist();
     else if (state.route === "smart-money") renderSmartMoney();
@@ -2081,7 +2079,6 @@
     } finally {
       if (requestId !== optionDeskRequestId) return;
       state.optionDeskBusy = false;
-      if (state.route === "option-desk") renderOptionDesk();
     }
   }
 
@@ -2792,7 +2789,6 @@
     const plan = allocationSummary(portfolio, rows);
     viewRoot.innerHTML = `
       ${pageHead(`${portfolio.name} · ${brokerProfile(portfolio).toUpperCase()} ledger`, portfolio.name, "Stocks and ETFs allocate by market value; options allocate by maximum loss. Each trade follows this portfolio's broker cost method.", `
-        <button class="button button--ghost" type="button" data-action="option-desk-open">Option Desk</button>
         <button class="button button--ghost" type="button" data-action="cash-add">Add / withdraw money</button>
         <button class="button button--ghost" type="button" data-action="execution-history">History</button>
         <button class="button button--ghost" type="button" data-action="trade-sell">Sell</button>
@@ -6262,19 +6258,6 @@
     }
     else if (action === "macro-sync") await syncMacroCalendar({ notify: true });
     else if (action === "account") await openAccountDialog();
-    else if (action === "option-desk-open") {
-      state.route = "option-desk";
-      state.optionDeskDraftOpen = false;
-      window.scrollTo(0, 0);
-      render();
-      await loadOptionDesk();
-    }
-    else if (action === "option-desk-back") {
-      state.route = "portfolio";
-      state.optionDeskDraftOpen = false;
-      window.scrollTo(0, 0);
-      render();
-    }
     else if (action === "option-underlying") {
       await loadOptionDesk({ symbol: target.dataset.symbol, force: true });
     }
@@ -6890,7 +6873,6 @@
     setSync(true, "Local preview");
     render();
     renderNotificationCenter();
-    if (state.route === "option-desk") void loadOptionDesk();
   }
 
   (async () => {

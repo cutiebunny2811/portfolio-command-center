@@ -7,10 +7,18 @@ const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 const index = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const edge = readFileSync(new URL("../supabase/functions/refresh-stock-prices/index.ts", import.meta.url), "utf8");
 
-test("option desk is reached from a portfolio without adding primary navigation", () => {
-  assert.match(app, /data-action="option-desk-open">Option Desk/);
-  assert.match(app, /else if \(state\.route === "option-desk"\) renderOptionDesk\(\)/);
+test("PCC no longer exposes the legacy option desk route", () => {
+  assert.doesNotMatch(app, /data-action="option-desk-open">Option Desk/);
+  assert.doesNotMatch(app, /state\.route = "option-desk"/);
+  assert.doesNotMatch(app, /else if \(state\.route === "option-desk"\)/);
+  assert.doesNotMatch(app, /const initialRoute = \[[^\]]*"option-desk"/);
   assert.doesNotMatch(index, /data-route="option-desk"/);
+});
+
+test("portfolio option pricing remains available after removing the legacy desk", () => {
+  assert.match(edge, /action === "portfolio_prices"/);
+  assert.match(edge, /fetchMassiveOptionEod/);
+  assert.match(edge, /OPTIONS_OPRA_OWNER_USER_ID/);
 });
 
 test("option desk requests the owner-only live OPRA chain", () => {

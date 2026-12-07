@@ -96,6 +96,16 @@ export function chooseExpiry(expiries, requested) {
   return expiries.find((item) => item.dte >= 7)?.value || expiries[0]?.value || null;
 }
 
+export function optionContractQueryFilters(type, spot) {
+  if (!["call", "put"].includes(type) || !Number.isFinite(spot) || spot <= 0) throw new Error("Invalid option contract search");
+  const radius = Math.max(spot * 0.02, 5);
+  return {
+    option_type: type.toUpperCase(),
+    strike_price_gte: Math.max(0, spot - radius).toFixed(2),
+    strike_price_lte: (spot + radius).toFixed(2),
+  };
+}
+
 export function isStandardOptionContract(contract, underlying) {
   const symbol = String(contract?.symbol || "").trim().toUpperCase();
   const expectedRoot = String(underlying || contract?.underlying_symbol || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");

@@ -8,6 +8,7 @@ import {
   nearestContracts,
   normalizeOptionContract,
   normalizeOptionSnapshot,
+  optionContractQueryFilters,
   optionPortfolioMark,
 } from "../supabase/functions/refresh-stock-prices/option-chain-core.mjs";
 
@@ -69,6 +70,18 @@ test("builds expiration choices and limits a chain to the nearest 20 contracts",
   const selected = nearestContracts(contracts, { expiry: "2026-09-18", optionType: "call", spot: 168, limit: 20 });
   assert.equal(selected.length, 15);
   assert.deepEqual([...selected].sort((a, b) => a.strike - b.strike), selected);
+});
+
+test("contract lookup keeps nearby strikes and only the requested side", () => {
+  const spy = optionContractQueryFilters("put", 722.61);
+  assert.equal(spy.option_type, "PUT");
+  assert.ok(Number(spy.strike_price_gte) < 722.61 - 10);
+  assert.ok(Number(spy.strike_price_lte) > 722.61 + 10);
+  const iren = optionContractQueryFilters("call", 13.55);
+  assert.equal(iren.option_type, "CALL");
+  assert.equal(iren.strike_price_gte, "8.55");
+  assert.equal(iren.strike_price_lte, "18.55");
+  assert.throws(() => optionContractQueryFilters("call", 0));
 });
 
 test("rejects adjusted option roots that the OPRA snapshot endpoint cannot quote", () => {

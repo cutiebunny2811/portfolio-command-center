@@ -11,6 +11,7 @@ import {
   nearestContracts,
   normalizeOptionContract,
   normalizeOptionSnapshot,
+  optionContractQueryFilters,
   optionPortfolioMark,
 } from "./option-chain-core.mjs";
 
@@ -31,7 +32,8 @@ const refreshWindowMs = 15 * 60_000;
 const optionEodRefreshWindowMs = 8 * 60 * 60_000;
 const optionEodRequestLimit = 4;
 const optionContractCacheWindowMs = 15 * 60_000;
-const optionContractCache = new Map<string, { fetchedAt: number; rows: Record<string, unknown>[] }>();
+const optionContractCache = new Map<string, { fetchedAt: number; spot: number; rows: Record<string, unknown>[] }>();
+const optionContractPending = new Map<string, { spot: number; promise: Promise<OptionContract[]> }>();
 const chartConfigs = {
   M1: { count: 800, cacheWindowMs: 2 * 60_000 },
   D: { count: 320, cacheWindowMs: 20 * 60 * 60_000 },
@@ -366,41 +368,55 @@ function webullCredentials() {
   return { appKey, appSecret, host, accessToken };
 }
 
-async function fetchOptionContractRows(underlying: string, force = false): Promise<OptionContract[]> {
-  const cached = optionContractCache.get(underlying);
-  if (!force && cached && Date.now() - cached.fetchedAt < optionContractCacheWindowMs) {
-    return cached.rows.map(normalizeOptionContract).filter((item): item is OptionContract => Boolean(item));
+async function fetchOptionContractRows(underlying: string, type: "call" | "put", spot: number, force = false): Promise<OptionContract[]> {
+  const key = `${underlying}:${type}`;
+  const nearCachedSpot = (previous: number) => Math.abs(spot - previous) <= Math.max(spot * 0.005, 0.5);
+  const cached = optionContractCache.get(key);
+  if (!force && cached && nearCachedSpot(cached.spot) && Date.now() - cached.fetchedAt < optionContractCacheWindowMs) {
+    return cached.rows.map(normalizeOptionContract).filter((item): item is OptionContract => Boolean(item) && item.option_type === type);
   }
-  const { appKey, appSecret, host, accessToken } = webullCredentials();
-  const collected: Record<string, unknown>[] = [];
-  let paginationKey = "";
-  for (let page = 0; page < 8; page += 1) {
-    const query: Record<string, string> = {
-      category: "US_OPTION",
-      underlying_symbols: underlying,
-      status: "LISTING",
-    };
-    if (paginationKey) query.pagination_key = paginationKey;
-    let { response, payload } = await signedGet(optionContractsPath, query, appKey, appSecret, host, accessToken);
-    // A regional gateway can reject the optional status filter with an opaque 404.
-    if (page === 0 && response.status === 404) {
-      ({ response, payload } = await signedGet(optionContractsPath, {
-        category: "US_OPTION", underlying_symbols: underlying,
-      }, appKey, appSecret, host, accessToken));
+  const pending = optionContractPending.get(key);
+  if (!force && pending && nearCachedSpot(pending.spot)) return pending.promise;
+
+  const promise = (async () => {
+    const { appKey, appSecret, host, accessToken } = webullCredentials();
+    const collected: Record<string, unknown>[] = [];
+    const filters = optionContractQueryFilters(type, spot);
+    let paginationKey = "";
+    let useFilters = true;
+    for (let page = 0; page < 8; page += 1) {
+      const query: Record<string, string> = {
+        category: "US_OPTION",
+        underlying_symbols: underlying,
+        status: "LISTING",
+        ...(useFilters ? filters : {}),
+      };
+      if (paginationKey) query.pagination_key = paginationKey;
+      let { response, payload } = await signedGet(optionContractsPath, query, appKey, appSecret, host, accessToken);
+      // Some regional gateways do not support optional filters. Fall back to the prior query.
+      if (page === 0 && ([400, 404, 417].includes(response.status) || response.ok && !nestedRows(payload).length)) {
+        useFilters = false;
+        ({ response, payload } = await signedGet(optionContractsPath, {
+          category: "US_OPTION", underlying_symbols: underlying,
+        }, appKey, appSecret, host, accessToken));
+      }
+      if (!response.ok) {
+        const detail = payload && typeof payload === "object" ? JSON.stringify(payload).slice(0, 600) : `HTTP ${response.status}`;
+        throw new Error(`Webull option contracts failed: ${detail}`);
+      }
+      const rows = nestedRows(payload);
+      collected.push(...rows);
+      const nextKey = payload && typeof payload === "object" && !Array.isArray(payload)
+        ? String((payload as Record<string, unknown>).pagination_key || "") : "";
+      if (!nextKey || nextKey === paginationKey || !rows.length) break;
+      paginationKey = nextKey;
     }
-    if (!response.ok) {
-      const detail = payload && typeof payload === "object" ? JSON.stringify(payload).slice(0, 600) : `HTTP ${response.status}`;
-      throw new Error(`Webull option contracts failed: ${detail}`);
-    }
-    const rows = nestedRows(payload);
-    collected.push(...rows);
-    const nextKey = payload && typeof payload === "object" && !Array.isArray(payload)
-      ? String((payload as Record<string, unknown>).pagination_key || "") : "";
-    if (!nextKey || nextKey === paginationKey || !rows.length) break;
-    paginationKey = nextKey;
-  }
-  optionContractCache.set(underlying, { fetchedAt: Date.now(), rows: collected });
-  return collected.map(normalizeOptionContract).filter((item): item is OptionContract => Boolean(item));
+    optionContractCache.set(key, { fetchedAt: Date.now(), spot, rows: collected });
+    return collected.map(normalizeOptionContract).filter((item): item is OptionContract => Boolean(item) && item.option_type === type);
+  })();
+  optionContractPending.set(key, { spot, promise });
+  try { return await promise; }
+  finally { if (optionContractPending.get(key)?.promise === promise) optionContractPending.delete(key); }
 }
 
 async function fetchOptionSnapshots(symbols: string[]) {
@@ -840,7 +856,7 @@ Deno.serve(async (request) => {
         }]);
       }
       if (!underlyingSnapshot?.price) throw new Error(`${symbol}: Webull returned no usable underlying quote`);
-      const contracts = (await fetchOptionContractRows(symbol, force))
+      const contracts = (await fetchOptionContractRows(symbol, type, underlyingSnapshot.price, force))
         .filter((contract) => isStandardOptionContract(contract, symbol));
       const expiries = expirationChoices(contracts);
       const expiry = chooseExpiry(expiries, requestedExpiry);
